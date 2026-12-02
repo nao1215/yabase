@@ -1,0 +1,80 @@
+// Public API of yabase, from `gleam export package-interface`.
+// Regenerate with `python3 scripts/public_api.py update` and review the diff:
+// a removed or changed line breaks callers, and so does a new constructor.
+
+module yabase
+  type Base58CheckDecoded
+    Base58CheckDecoded(version: Int, payload: BitArray)
+  type Bech32Decoded
+    Bech32Decoded(hrp: String, data: BitArray, variant: Bech32Variant)
+  type Bech32Variant
+    Bech32
+    Bech32m
+  type CodecError
+    InvalidCharacter(character: String, position: Int)
+    InvalidLength(length: Int)
+    Overflow
+    UnsupportedPrefix(prefix: String)
+    UnsupportedMultibaseEncoding(encoding_name: String)
+    InvalidChecksum
+    InvalidHrp(reason: String)
+    NonCanonical
+    UnsupportedForInt(encoding_name: String)
+    NegativeValue(value: Int)
+    UnalignedInput(bit_size: Int)
+    InvalidVersion(version: Int)
+    UnexpectedVersion(expected: Int, actual: Int)
+    UnexpectedHrp(expected: String, actual: String)
+    UnexpectedBech32Variant(expected: Bech32Variant, actual: Bech32Variant)
+    MixedCase
+    NonZeroPadding
+    MissingDelimiter(expected: String, position: Int)
+  type Decoded
+    Decoded(encoding: Encoding, data: BitArray)
+  type Encoding
+    Base2
+    Base8
+    Base10
+    Base16
+    Base16Lowercase
+    Base32Rfc4648
+    Base32Hex
+    Base32Crockford
+    Base32CrockfordCheck
+    Base32Clockwork
+    Zbase32
+    Base36
+    Base45
+    Base58Bitcoin
+    Base58Flickr
+    Base58Check(version: Int)
+    Base62
+    Base64
+    Base64UrlSafe
+    Base64NoPadding
+    Base64UrlSafeNoPadding
+    Base64Dq
+    Ascii85
+    AdobeAscii85
+    Rfc1924Base85
+    Z85
+    Base91
+    Bech32Encoding(hrp: String, variant: Bech32Variant)
+  const int53_max: Int
+  const int64_max: Int
+  fn decode(String, using: Encoding) -> Result(BitArray, CodecError)
+  fn decode_base16_strict(String) -> Result(BitArray, CodecError)
+  fn decode_base32_strict(String) -> Result(BitArray, CodecError)
+  fn decode_base58check(String) -> Result(Base58CheckDecoded, CodecError)
+  fn decode_base64_strict(String) -> Result(BitArray, CodecError)
+  fn decode_bech32(String) -> Result(Bech32Decoded, CodecError)
+  fn decode_int(String, using: Encoding, up_to: gleam/option.Option(Int)) -> Result(Int, CodecError)
+  fn decode_int_base58check(String, up_to: gleam/option.Option(Int)) -> Result(Int, CodecError)
+  fn decode_multibase(String) -> Result(Decoded, CodecError)
+  fn encode(BitArray, using: Encoding) -> Result(String, CodecError)
+  fn encode_int(Int, using: Encoding) -> Result(String, CodecError)
+  fn encode_int_base16_compact(Int) -> Result(String, CodecError)
+  fn encode_multibase(BitArray, using: Encoding) -> Result(String, CodecError)
+  fn encoding_from_multibase_prefix(String) -> Result(Encoding, Nil)
+  fn encoding_to_string(Encoding) -> String
+  fn multibase_prefix(Encoding) -> Result(String, Nil)

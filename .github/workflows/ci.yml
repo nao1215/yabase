@@ -47,6 +47,8 @@ jobs:
           node-version: "22"
       - run: gleam deps download
       - run: gleam run -m glinter
+      - name: Public API snapshot
+        run: python3 scripts/public_api.py check
       - run: gleam build --warnings-as-errors
       - name: Compile and run examples on both targets
         run: python3 scripts/verify-gleam-docs.py --examples
