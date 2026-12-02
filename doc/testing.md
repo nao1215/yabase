@@ -18,6 +18,20 @@ literal inputs fix each expected grapheme and index, including combined Unicode
 characters, CRLF, trimmed whitespace and multibase prefixes. The alignment
 matrix covers every encoding selection and all supported multibase paths.
 
+`test/facade_test.gleam` lists every `Encoding` variant and checks that each
+round-trips through `encode` and `decode`, that each multibase encoding
+round-trips through its prefix, and that common decode errors name the
+character, position or length.
+
+## Public API
+
+`test/public_api.txt` lists every public type, constructor, constant and
+function signature, written by `scripts/public_api.py` from
+`gleam export package-interface`. CI and `just public-api-check` fail
+when the API no longer matches the file, so a removed function, a changed
+signature or a new constructor shows up in review. After an intended change,
+run `just public-api-update` and commit the file.
+
 ## Independent oracles
 
 `regression_wire_fixture_test.gleam` compares hexadecimal and the four ASCII

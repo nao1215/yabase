@@ -33,10 +33,19 @@ check:
   gleam format --check .
   gleam run -m glinter
   gleam check
+  python3 scripts/public_api.py check
   gleam build --warnings-as-errors
   gleam test
   python3 scripts/verify-gleam-docs.py --examples
   bash scripts/verify-readme.sh
+
+# Compare the public API with test/public_api.txt.
+public-api-check:
+  python3 scripts/public_api.py check
+
+# Rewrite test/public_api.txt after an intended API change.
+public-api-update:
+  python3 scripts/public_api.py update
 
 verify-examples:
   python3 scripts/verify-gleam-docs.py --examples
