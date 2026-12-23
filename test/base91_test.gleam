@@ -235,3 +235,12 @@ pub fn encode_queue_boundaries_match_the_reference_test() -> Nil {
     )
     == "kdh^6>cDX|\""
 }
+
+// The low 13 bits of the first pair are exactly 88, the largest value that
+// takes a 14th bit. A round trip alone cannot see a wrong width here.
+// Expected value from the basE91 reference algorithm.
+pub fn largest_fourteen_bit_group_matches_the_reference_test() -> Nil {
+  assert codec_test_support.encode(<<88, 32, 255>>, using: yabase.Base91)
+    == "\"\"TL"
+  assert yabase.decode("\"\"TL", using: yabase.Base91) == Ok(<<88, 32, 255>>)
+}
