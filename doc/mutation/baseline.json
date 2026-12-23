@@ -1,4 +1,4 @@
-{"files":["src/yabase.gleam","src/yabase/core/encoding.gleam","src/yabase/core/error.gleam","src/yabase/internal/sha256.gleam"],"excluded":[],"mutants":[
+{"files":["src/yabase.gleam","src/yabase/internal/sha256.gleam"],"excluded":[],"mutants":[
 {"file":"src/yabase.gleam","line":231,"column":43,"function":"encode","mutator":"True -> False","text":"Base64 -> Ok(bit_array.base64_encode(data, True))","status":"KILLED"},
 {"file":"src/yabase.gleam","line":232,"column":54,"function":"encode","mutator":"True -> False","text":"Base64UrlSafe -> Ok(bit_array.base64_url_encode(data, True))","status":"KILLED"},
 {"file":"src/yabase.gleam","line":233,"column":52,"function":"encode","mutator":"False -> True","text":"Base64NoPadding -> Ok(bit_array.base64_encode(data, False))","status":"KILLED"},
@@ -316,8 +316,6 @@
 {"file":"src/yabase.gleam","line":2876,"column":62,"function":"count_input_bits","mutator":"+ -> -","text":"<<_:size(32_768), rest:bits>> -> count_input_bits(rest, count + 32_768)","status":"KILLED"},
 {"file":"src/yabase.gleam","line":2877,"column":57,"function":"count_input_bits","mutator":"+ -> -","text":"<<_:size(8), rest:bits>> -> count_input_bits(rest, count + 8)","status":"KILLED"},
 {"file":"src/yabase.gleam","line":2878,"column":57,"function":"count_input_bits","mutator":"+ -> -","text":"<<_:size(1), rest:bits>> -> count_input_bits(rest, count + 1)","status":"KILLED"},
-{"file":"src/yabase/core/encoding.gleam","line":249,"column":0,"function":"is_javascript_safe","mutator":"True -> False","text":"True","status":"KILLED"},
-{"file":"src/yabase/core/encoding.gleam","line":255,"column":0,"function":"supports_target","mutator":"True -> False","text":"True","status":"KILLED"},
 {"file":"src/yabase/internal/sha256.gleam","line":102,"column":22,"function":"mask32","mutator":"% -> *","text":"let remainder = value % 4_294_967_296","status":"KILLED"},
 {"file":"src/yabase/internal/sha256.gleam","line":103,"column":15,"function":"mask32","mutator":"< -> <=","text":"case remainder < 0 {","status":"LIVED"},
 {"file":"src/yabase/internal/sha256.gleam","line":104,"column":18,"function":"mask32","mutator":"+ -> -","text":"True -> remainder + 4_294_967_296","status":"LIVED"},
