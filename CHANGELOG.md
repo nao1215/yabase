@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `encode_int` with `Base16` is as fast as it was in 0.27.0. In 0.28.1 it took about 20% longer on Erlang and on JavaScript.
+
 ## [0.28.1] - 2026-12-23
 
 ### Fixed

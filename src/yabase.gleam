@@ -415,9 +415,16 @@ pub fn encode_int(
   value: Int,
   using encoding: Encoding,
 ) -> Result(String, CodecError) {
-  use Nil <- result.try(check_int_support(encoding))
-  use bytes <- result.try(intid_int_to_bytes_be(value))
-  encode(bytes, using: encoding)
+  case encoding {
+    // Hex is cheap enough that the checks in `encode` would show in its time.
+    Base16 ->
+      intid_int_to_bytes_be(value) |> result.map(bit_array.base16_encode)
+    _ -> {
+      use Nil <- result.try(check_int_support(encoding))
+      use bytes <- result.try(intid_int_to_bytes_be(value))
+      encode(bytes, using: encoding)
+    }
+  }
 }
 
 /// Encode a nonnegative integer as compact uppercase hexadecimal text.
