@@ -32,13 +32,6 @@ when the API no longer matches the file, so a removed function, a changed
 signature or a new constructor shows up in review. After an intended change,
 run `just public-api-update` and commit the file.
 
-## Deprecated modules
-
-`core_compat_test.gleam` checks `yabase/core/encoding` and `yabase/core/error`
-against outputs written by yabase 0.25.0. It binds the functions as externals
-because CI builds with warnings as errors and a direct call to a deprecated
-function is a warning.
-
 ## Independent oracles
 
 `regression_wire_fixture_test.gleam` compares hexadecimal and the four ASCII
@@ -92,9 +85,8 @@ The first run (2026-11-27) scored 88.2% with 42 survivors, three of them looping
 | Module | Killed | Lived | Timed out | Score |
 |---|---:|---:|---:|---:|
 | `yabase` | 308 | 9 | 0 | 97.2% |
-| `yabase/core/encoding` | 2 | 0 | 0 | 100.0% |
 | `yabase/internal/sha256` | 13 | 3 | 0 | 81.3% |
-| all | 323 | 12 | 0 | 96.4% |
+| all | 321 | 12 | 0 | 96.4% |
 <!-- mutation:end -->
 
 ## Historical mutation testing
