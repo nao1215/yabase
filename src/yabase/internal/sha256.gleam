@@ -1,5 +1,5 @@
-/// Pure Gleam SHA-256 implementation.
-/// Used only for checksum computation in Base58Check.
+//// SHA-256 for the Base58Check checksum, on both targets.
+
 import gleam/bit_array
 import gleam/int
 import gleam/list
@@ -7,8 +7,7 @@ import gleam/list
 /// Compute SHA-256 hash of data. Returns a 32-byte BitArray.
 pub fn hash(data: BitArray) -> BitArray {
   let padded = pad_message(data)
-  let state = initial_hash()
-  process_blocks(padded, state)
+  process_blocks(padded, initial_hash())
   |> state_to_bytes
 }
 
@@ -226,8 +225,7 @@ fn compress(
   words: List(Int),
 ) -> #(Int, Int, Int, Int, Int, Int, Int, Int) {
   let #(h0, h1, h2, h3, h4, h5, h6, h7) = state
-  let #(a, b, c, d, e, f, g, h) =
-    compress_rounds(#(h0, h1, h2, h3, h4, h5, h6, h7), words, 0)
+  let #(a, b, c, d, e, f, g, h) = compress_rounds(state, words, 0)
   #(
     add32(h0, a),
     add32(h1, b),

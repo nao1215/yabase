@@ -304,7 +304,14 @@ fn decode_text(
     Base64UrlSafeNoPadding ->
       bitgroup_decode_unpadded(value, 6, base64_urlsafe_alphabet())
     Base64Dq -> base64_dq_decode(value)
-    Ascii85 -> ascii85_decode(value)
+    Ascii85 ->
+      base85_decode_ascii85(
+        value,
+        bit_array.from_string(value),
+        ZeroAndSpaceShortcuts,
+        0,
+        0,
+      )
     AdobeAscii85 -> adobe_ascii85_decode(value)
     Rfc1924Base85 -> base85_decode_groups(value, rfc1924_base85_alphabet())
     Z85 -> base85_decode_groups(value, z85_alphabet())
@@ -707,34 +714,69 @@ fn adobe_ascii85_encode(data: BitArray) -> String {
   <> adobe_ascii85_suffix
 }
 
-// Decode an Adobe Ascii85 string (with <~ ~> delimiters) to a BitArray.
+// Decode the text between <~ and ~>, ignoring whitespace around them.
 fn adobe_ascii85_decode(input: String) -> Result(BitArray, CodecError) {
   let bytes = bit_array.from_string(input)
   let #(start, end) = adobe_trim_span(string.to_utf_codepoints(input), 0, -1, 0)
-  let trimmed = source_slice(bytes, start, end - start)
-  use <- bool.guard(
-    when: !string.starts_with(trimmed, adobe_ascii85_prefix),
-    return: Error(MissingDelimiter(
-      adobe_ascii85_prefix,
-      source_position(input, start),
-    )),
-  )
-  use <- bool.guard(
-    when: !string.ends_with(trimmed, adobe_ascii85_suffix),
-    return: Error(MissingDelimiter(
-      adobe_ascii85_suffix,
-      source_position(input, end - 1) + 1,
-    )),
-  )
-  // Preserve the historical overlapping empty delimiters explicitly.
-  use <- bool.guard(when: trimmed == "<~>", return: Ok(<<>>))
-  let inner = source_slice(bytes, start + 2, end - start - 4)
-  base85_decode_ascii85(inner, ZeroShortcut, 2, DecodeSource(input, start + 2))
+  let inner_length = end - start - 4
+  case bytes {
+    <<
+      _:bytes-size(start),
+      "<~":utf8,
+      inner:bytes-size(inner_length),
+      "~>":utf8,
+      _:bytes,
+    >> -> base85_decode_ascii85(input, inner, ZeroShortcut, start + 2, 2)
+    // Preserve the historical overlapping empty delimiters explicitly.
+    <<_:bytes-size(start), "<~>":utf8, _:bytes>> if end - start == 3 -> Ok(<<>>)
+    <<_:bytes-size(start), "<~":utf8, _:bytes>> ->
+      Error(MissingDelimiter(
+        adobe_ascii85_suffix,
+        source_position(input, end - 1) + 1,
+      ))
+    _ ->
+      Error(MissingDelimiter(
+        adobe_ascii85_prefix,
+        source_position(input, start),
+      ))
+  }
 }
 
-// Decode an Ascii85 string to a BitArray.
-fn ascii85_decode(input: String) -> Result(BitArray, CodecError) {
-  base85_decode_ascii85(input, ZeroAndSpaceShortcuts, 0, DecodeSource(input, 0))
+// Unicode Pattern_White_Space, pinned rather than delegated to target trim.
+fn adobe_trim_span(
+  points: List(UtfCodepoint),
+  offset: Int,
+  first: Int,
+  end: Int,
+) -> #(Int, Int) {
+  case points {
+    [point, ..rest] -> {
+      let code = string.utf_codepoint_to_int(point)
+      let next = offset + bit_array.byte_size(<<point:utf8_codepoint>>)
+      let whitespace =
+        code >= 9
+        && code <= 13
+        || code == 32
+        || code == 133
+        || code == 8206
+        || code == 8207
+        || code == 8232
+        || code == 8233
+      let start = case first < 0 {
+        True -> offset
+        False -> first
+      }
+      case whitespace {
+        True -> adobe_trim_span(rest, next, first, end)
+        False -> adobe_trim_span(rest, next, start, next)
+      }
+    }
+    _ ->
+      case first < 0 {
+        True -> #(offset, offset)
+        False -> #(first, end)
+      }
+  }
 }
 
 /// Decode canonical uppercase hexadecimal text.
@@ -927,22 +969,17 @@ fn base58check_decode(input: String) -> Result(Base58CheckDecoded, CodecError) {
 }
 
 fn base58check_compute_checksum(data: BitArray) -> BitArray {
-  let hash1 = sha256.hash(data)
-  let hash2 = sha256.hash(hash1)
-  case hash2 {
-    <<a:8, b:8, c:8, d:8, _:bits>> -> <<a:int, b:int, c:int, d:int>>
-    _ -> <<0, 0, 0, 0>>
-  }
+  data |> sha256.hash |> sha256.hash |> take_bytes(4)
 }
 
-const base64_dq_dq_alphabet = [
+const base64_dq_symbols = [
   "あ", "い", "う", "え", "お", "か", "き", "く", "け", "こ", "さ", "し", "す", "せ", "そ", "た",
   "ち", "つ", "て", "と", "な", "に", "ぬ", "ね", "の", "は", "ひ", "ふ", "へ", "ほ", "ま", "み",
   "む", "め", "も", "や", "ゆ", "よ", "ら", "り", "る", "れ", "ろ", "わ", "が", "ぎ", "ぐ", "げ",
   "ご", "ざ", "じ", "ず", "ぜ", "ぞ", "だ", "ぢ", "づ", "で", "ど", "ば", "び", "ぶ", "べ", "ぼ",
 ]
 
-const base64_dq_dq_pad = "・"
+const base64_dq_pad = "・"
 
 // Encode a BitArray to Base64 DQ (hiragana).
 //
@@ -957,24 +994,24 @@ fn base64_dq_encode_chunks(data: BitArray, acc: List(String)) -> List(String) {
   case data {
     <<a:6, b:6, c:6, d:6, rest:bits>> ->
       base64_dq_encode_chunks(rest, [
-        base64_dq_dq_char_at(d),
-        base64_dq_dq_char_at(c),
-        base64_dq_dq_char_at(b),
-        base64_dq_dq_char_at(a),
+        base64_dq_symbol(d),
+        base64_dq_symbol(c),
+        base64_dq_symbol(b),
+        base64_dq_symbol(a),
         ..acc
       ])
     <<a:6, b:6, c:4>> -> [
-      base64_dq_dq_pad,
-      base64_dq_dq_char_at(c * 4),
-      base64_dq_dq_char_at(b),
-      base64_dq_dq_char_at(a),
+      base64_dq_pad,
+      base64_dq_symbol(c * 4),
+      base64_dq_symbol(b),
+      base64_dq_symbol(a),
       ..acc
     ]
     <<a:6, b:2>> -> [
-      base64_dq_dq_pad,
-      base64_dq_dq_pad,
-      base64_dq_dq_char_at(b * 16),
-      base64_dq_dq_char_at(a),
+      base64_dq_pad,
+      base64_dq_pad,
+      base64_dq_symbol(b * 16),
+      base64_dq_symbol(a),
       ..acc
     ]
     _ -> acc
@@ -996,29 +1033,85 @@ fn base64_dq_decode(input: String) -> Result(BitArray, CodecError) {
   base64_dq_decode_symbols(symbols, [], 0, length)
 }
 
-fn base64_dq_dq_char_at(index: Int) -> String {
-  case list.drop(base64_dq_dq_alphabet, index) {
-    [c, ..] -> c
+fn base64_dq_symbol(value: Int) -> String {
+  case list.drop(base64_dq_symbols, value) {
+    [symbol, ..] -> symbol
     [] -> ""
   }
 }
 
-fn base64_dq_dq_value_of(c: String) -> Result(Int, Nil) {
-  base64_dq_find_index(base64_dq_dq_alphabet, c, 0)
+fn base64_dq_value(
+  symbols: List(String),
+  character: String,
+  value: Int,
+) -> Result(Int, Nil) {
+  case symbols {
+    [] -> Error(Nil)
+    [symbol, ..] if symbol == character -> Ok(value)
+    [_, ..rest] -> base64_dq_value(rest, character, value + 1)
+  }
 }
 
-fn base64_dq_find_index(
-  haystack: List(String),
-  needle: String,
-  idx: Int,
-) -> Result(Int, Nil) {
-  case haystack {
-    [] -> Error(Nil)
-    [h, ..rest] ->
-      case h == needle {
-        True -> Ok(idx)
-        False -> base64_dq_find_index(rest, needle, idx + 1)
+type DqSymbol {
+  DqDigit(Int)
+  DqPad
+}
+
+fn base64_dq_parse(
+  chars: List(String),
+  position: Int,
+  acc: List(DqSymbol),
+) -> Result(List(DqSymbol), CodecError) {
+  case chars {
+    [] -> Ok(list.reverse(acc))
+    [character, ..rest] if character == base64_dq_pad ->
+      base64_dq_parse(rest, position + 1, [DqPad, ..acc])
+    [character, ..rest] ->
+      case base64_dq_value(base64_dq_symbols, character, 0) {
+        Ok(value) ->
+          base64_dq_parse(rest, position + 1, [DqDigit(value), ..acc])
+        Error(Nil) -> Error(InvalidCharacter(character, position))
       }
+  }
+}
+
+fn base64_dq_decode_symbols(
+  symbols: List(DqSymbol),
+  acc: List(BitArray),
+  position: Int,
+  length: Int,
+) -> Result(BitArray, CodecError) {
+  case symbols {
+    [] -> Ok(concat_reversed(acc))
+    // The old layout check precedes misplaced padding in this group.
+    [_, _, _, DqPad, _, ..] -> Error(InvalidLength(length))
+    [DqDigit(a), DqDigit(b), DqPad, DqPad] ->
+      Ok(concat_reversed([<<{ a * 4 + b / 16 }>>, ..acc]))
+    [DqDigit(a), DqDigit(b), DqDigit(c), DqPad] ->
+      Ok(
+        concat_reversed([
+          <<{ a * 4 + b / 16 }, { { b % 16 } * 16 + c / 4 }>>,
+          ..acc
+        ]),
+      )
+    [DqDigit(a), DqDigit(b), DqDigit(c), DqDigit(d), ..rest] ->
+      base64_dq_decode_symbols(
+        rest,
+        [
+          <<
+            { a * 4 + b / 16 },
+            { { b % 16 } * 16 + c / 4 },
+            { { c % 4 } * 64 + d },
+          >>,
+          ..acc
+        ],
+        position + 4,
+        length,
+      )
+    [DqPad, ..] -> Error(InvalidCharacter(base64_dq_pad, position))
+    [_, DqPad, ..] -> Error(InvalidCharacter(base64_dq_pad, position + 1))
+    [_, _, DqPad, ..] -> Error(InvalidCharacter(base64_dq_pad, position + 2))
+    _ -> Error(InvalidLength(length))
   }
 }
 
@@ -1088,27 +1181,24 @@ fn base91_encode_loop(
   }
 }
 
+// How many bits the next pair of symbols holds.
+fn base91_group_bits(value: Int) -> Int {
+  case int.bitwise_and(value, 8191) {
+    low if low > 88 -> 13
+    _ -> 14
+  }
+}
+
 // Decode a Base91 string to a BitArray.
 fn base91_decode(input: String) -> Result(BitArray, CodecError) {
   let bytes = bit_array.from_string(input)
-  base91_decode_loop(
-    Decoder(input: bytes, alphabet: base91_alphabet()),
-    bytes,
-    0,
-    -1,
-    0,
-    0,
-    [],
-  )
-}
-
-type Decoder {
-  Decoder(input: BitArray, alphabet: Alphabet)
+  base91_decode_loop(bytes, bytes, base91_alphabet(), 0, -1, 0, 0, [])
 }
 
 fn base91_decode_loop(
-  decoder: Decoder,
+  input: BitArray,
   rest: BitArray,
+  alphabet: Alphabet,
   offset: Int,
   pending: Int,
   queue: Int,
@@ -1122,13 +1212,23 @@ fn base91_decode_loop(
     <<byte, rest:bytes>>
       if byte == 32 || byte == 9 || byte == 10 || byte == 13
     ->
-      base91_decode_loop(decoder, rest, offset + 1, pending, queue, queued, acc)
+      base91_decode_loop(
+        input,
+        rest,
+        alphabet,
+        offset + 1,
+        pending,
+        queue,
+        queued,
+        acc,
+      )
     <<byte, rest:bytes>> ->
-      case alphabet_lookup(decoder.alphabet, byte) {
+      case alphabet_lookup(alphabet, byte) {
         Value(digit) if pending == -1 ->
           base91_decode_loop(
-            decoder,
+            input,
             rest,
+            alphabet,
             offset + 1,
             digit,
             queue,
@@ -1141,10 +1241,18 @@ fn base91_decode_loop(
             int.bitwise_or(queue, int.bitwise_shift_left(value, queued))
           let #(queue, queued, acc) =
             base91_flush_bytes(queue, queued + base91_group_bits(value), acc)
-          base91_decode_loop(decoder, rest, offset + 1, -1, queue, queued, acc)
+          base91_decode_loop(
+            input,
+            rest,
+            alphabet,
+            offset + 1,
+            -1,
+            queue,
+            queued,
+            acc,
+          )
         }
-        Ignored | Invalid ->
-          Error(alphabet_invalid_character(decoder.input, offset))
+        Ignored | Invalid -> Error(alphabet_invalid_character(input, offset))
       }
     _ -> {
       // Flush one final byte from the remaining bits, as the C reference
@@ -1167,9 +1275,20 @@ fn base91_flush_bytes(
   ])
 }
 
-const bech32_bech32_const = 1
+fn base91_finish_pending(
+  pending: Int,
+  queue: Int,
+  queued: Int,
+  acc: List(BitArray),
+) -> List(BitArray) {
+  use <- bool.guard(when: pending == -1, return: acc)
+  let last = int.bitwise_or(queue, int.bitwise_shift_left(pending, queued))
+  [<<{ int.bitwise_and(last, 255) }>>, ..acc]
+}
 
-const bech32_bech32m_const = 0x2bc830a3
+const bech32_constant = 1
+
+const bech32m_constant = 0x2bc830a3
 
 // Decode a Bech32 or Bech32m string, auto-detecting the variant.
 // Per BIP 173: total length <= 90, HRP length 1..83.
@@ -1181,7 +1300,7 @@ fn bech32_decode(input: String) -> Result(Bech32Decoded, CodecError) {
   )
   use Nil <- result.try(bech32_validate_ascii(
     bit_array.from_string(input),
-    DecodeSource(input, 0),
+    input,
     0,
   ))
   let lower = string.lowercase(input)
@@ -1201,15 +1320,15 @@ fn bech32_decode(input: String) -> Result(Bech32Decoded, CodecError) {
 }
 
 fn bech32_validate_ascii(
-  input: BitArray,
-  source: DecodeSource,
+  bytes: BitArray,
+  input: String,
   offset: Int,
 ) -> Result(Nil, CodecError) {
-  case input {
+  case bytes {
     <<byte, rest:bytes>> if byte < 128 ->
-      bech32_validate_ascii(rest, source, offset + 1)
+      bech32_validate_ascii(rest, input, offset + 1)
     <<>> -> Ok(Nil)
-    _ -> Error(source_invalid_character(source, offset))
+    _ -> Error(source_invalid_character(input, offset))
   }
 }
 
@@ -1237,6 +1356,25 @@ fn bech32_validate_hrp(hrp: String, position: Int) -> Result(Nil, CodecError) {
   }
 }
 
+fn bech32_check_hrp_character(
+  character: String,
+  position: Int,
+) -> Result(Nil, CodecError) {
+  case string.to_utf_codepoints(character) {
+    [codepoint] -> {
+      let code = string.utf_codepoint_to_int(codepoint)
+      use <- bool.guard(
+        when: code < 33 || code > 126,
+        return: Error(InvalidHrp(
+          "character out of range at " <> int.to_string(position),
+        )),
+      )
+      Ok(Nil)
+    }
+    _ -> Error(InvalidHrp("invalid character"))
+  }
+}
+
 // Called after the HRP and whole-byte checks.
 fn bech32_encode(
   hrp: String,
@@ -1251,8 +1389,8 @@ fn bech32_encode(
   let bytes = bit_array.from_string(payload)
   use values <- result.map(alphabet_values(bytes, bytes, alphabet, 0, []))
   let constant = case variant {
-    Bech32 -> bech32_bech32_const
-    Bech32m -> bech32_bech32m_const
+    Bech32 -> bech32_constant
+    Bech32m -> bech32m_constant
   }
   let checksum =
     bech32_create_checksum(hrp, values, constant)
@@ -1276,8 +1414,8 @@ fn bech32_decode_data_part(
   )
   let checksum = bech32_polymod(list.append(bech32_hrp_expand(hrp), values))
   let variant = case checksum {
-    _ if checksum == bech32_bech32_const -> Ok(Bech32)
-    _ if checksum == bech32_bech32m_const -> Ok(Bech32m)
+    _ if checksum == bech32_constant -> Ok(Bech32)
+    _ if checksum == bech32m_constant -> Ok(Bech32m)
     _ -> Error(InvalidChecksum)
   }
   use variant <- result.try(variant)
@@ -1295,7 +1433,7 @@ fn bech32_decode_data_part(
     when: last % int.bitwise_shift_left(1, leftover) != 0,
     return: Error(NonZeroPadding),
   )
-  let data = bitgroup_unpack(bitgroup_take(bytes, length - 6), 5, alphabet)
+  let data = bitgroup_unpack(take_bytes(bytes, length - 6), 5, alphabet)
   Ok(Bech32Decoded(hrp:, data:, variant:))
 }
 
@@ -1673,23 +1811,23 @@ fn alphabet_with_extras(
 ) -> Alphabet {
   let symbol_bytes = bit_array.from_string(symbols)
   let entries =
-    list.index_map(string.to_graphemes(symbols), fn(alphabet_symbol, value) {
-      #(alphabet_symbol, value)
+    list.index_map(string.to_graphemes(symbols), fn(symbol, value) {
+      #(symbol, value)
     })
     |> list.append(aliases)
     |> list.flat_map(fn(entry) {
-      let #(alphabet_symbol, value) = entry
+      let #(symbol, value) = entry
       case folding {
-        CaseSensitive -> [#(alphabet_symbol, value)]
+        CaseSensitive -> [#(symbol, value)]
         CaseInsensitive -> [
-          #(string.uppercase(alphabet_symbol), value),
-          #(string.lowercase(alphabet_symbol), value),
+          #(string.uppercase(symbol), value),
+          #(string.lowercase(symbol), value),
         ]
       }
     })
     |> list.append(
-      list.map(string.to_graphemes(ignore), fn(alphabet_symbol) {
-        #(alphabet_symbol, alphabet_ignored)
+      list.map(string.to_graphemes(ignore), fn(symbol) {
+        #(symbol, alphabet_ignored)
       }),
     )
   let table =
@@ -1758,7 +1896,7 @@ fn alphabet_lookup(alphabet: Alphabet, byte: Int) -> Lookup {
 // sequence.
 fn alphabet_invalid_character(input: BitArray, offset: Int) -> CodecError {
   case bit_array.to_string(input) {
-    Ok(original) -> source_invalid_character(DecodeSource(original, 0), offset)
+    Ok(original) -> source_invalid_character(original, offset)
     // Every byte before `offset` is ASCII, so it is also the position.
     Error(Nil) -> InvalidCharacter("", offset)
   }
@@ -1965,27 +2103,22 @@ fn base85_group_value(
 
 // Decode Ascii85 text. Space, tab, CR, LF and form feed are skipped and
 // count as one position each (CR LF counts as one). A final group needs at
-// least two characters. `position` is the position of the first byte of
-// `input`, so errors can be reported against the caller's string.
+// least two characters. `bytes` starts at byte `offset` of `input`, which
+// locates invalid characters, and `position` starts the count reported for
+// a short final group.
 fn base85_decode_ascii85(
   input: String,
+  bytes: BitArray,
   shortcuts: Shortcuts,
+  offset: Int,
   position: Int,
-  source: DecodeSource,
 ) -> Result(BitArray, CodecError) {
-  let bytes = bit_array.from_string(input)
-  base85_ascii85_loop(
-    Reader(source:, alphabet: ascii85_alphabet(), shortcuts:),
-    bytes,
-    0,
-    position,
-    [],
-    [],
-  )
+  let reader = Reader(input:, alphabet: ascii85_alphabet(), shortcuts:)
+  base85_ascii85_loop(reader, bytes, offset, position, [], [])
 }
 
 type Reader {
-  Reader(source: DecodeSource, alphabet: Alphabet, shortcuts: Shortcuts)
+  Reader(input: String, alphabet: Alphabet, shortcuts: Shortcuts)
 }
 
 fn base85_ascii85_loop(
@@ -2015,20 +2148,32 @@ fn base85_ascii85_loop(
     <<byte, rest:bytes>>, _ ->
       case alphabet_lookup(reader.alphabet, byte) {
         Value(digit) ->
-          case base85_push_digit([digit, ..group], acc) {
-            Ok(#(group, acc)) ->
+          case group {
+            [_, _, _, _] ->
+              case base85_finish_group([digit, ..group]) {
+                Ok(chunk) ->
+                  base85_ascii85_loop(
+                    reader,
+                    rest,
+                    offset + 1,
+                    position + 1,
+                    [],
+                    [chunk, ..acc],
+                  )
+                Error(error) -> Error(error)
+              }
+            _ ->
               base85_ascii85_loop(
                 reader,
                 rest,
                 offset + 1,
                 position + 1,
-                group,
+                [digit, ..group],
                 acc,
               )
-            Error(error) -> Error(error)
           }
         Ignored | Invalid ->
-          Error(source_invalid_character(reader.source, offset))
+          Error(source_invalid_character(reader.input, offset))
       }
     _, [] -> Ok(concat_reversed(acc))
     _, [_] -> Error(InvalidLength(position))
@@ -2040,18 +2185,6 @@ fn base85_ascii85_loop(
   }
 }
 
-// Add a digit to the current group, flushing the group once it has five.
-fn base85_push_digit(
-  group: List(Int),
-  acc: List(BitArray),
-) -> Result(#(List(Int), List(BitArray)), CodecError) {
-  case list.length(group) {
-    5 ->
-      result.map(base85_finish_group(group), fn(chunk) { #([], [chunk, ..acc]) })
-    _ -> Ok(#(group, acc))
-  }
-}
-
 // Turn a group of 2 to 5 digits (most recent first) into bytes. A short
 // group is padded with `u` (84) and yields one byte fewer than its digits.
 fn base85_finish_group(group: List(Int)) -> Result(BitArray, CodecError) {
@@ -2059,8 +2192,7 @@ fn base85_finish_group(group: List(Int)) -> Result(BitArray, CodecError) {
   let digits = list.append(list.reverse(group), list.repeat(84, 5 - count))
   let value = list.fold(digits, 0, fn(value, digit) { value * 85 + digit })
   use <- bool.guard(when: value > base85_max_u32, return: Error(Overflow))
-  bit_array.slice(<<value:32>>, 0, count - 1)
-  |> result.replace_error(InvalidLength(count))
+  Ok(take_bytes(<<value:32>>, count - 1))
 }
 
 // Limbs of the output side of an encode are `radix^digits_per_limb`,
@@ -2406,7 +2538,7 @@ fn bitgroup_decode_base32_padded(
     when: has_padding && length % 8 != 0,
     return: Error(InvalidLength(length)),
   )
-  use <- bitgroup_only_padding_after(bytes, data_length)
+  use Nil <- result.try(bitgroup_check_padding(bytes, data_length))
   use <- bool.guard(
     when: has_padding && data_length == 0,
     return: Error(InvalidLength(length)),
@@ -2415,7 +2547,7 @@ fn bitgroup_decode_base32_padded(
     when: data_length * 5 % 8 >= 5,
     return: Error(InvalidLength(length)),
   )
-  Ok(bitgroup_unpack(bitgroup_take(bytes, data_length), 5, alphabet))
+  Ok(bitgroup_unpack(take_bytes(bytes, data_length), 5, alphabet))
 }
 
 // Decode RFC 4648 Base64 with mandatory "=" padding. Characters (and "=")
@@ -2433,7 +2565,7 @@ fn bitgroup_decode_base64_padded(
   use <- bool.guard(when: length % 4 != 0, return: Error(InvalidLength(length)))
   case bitgroup_base64_data_length(bytes, length, 0) {
     Ok(data_length) ->
-      Ok(bitgroup_unpack(bitgroup_take(bytes, data_length), 6, alphabet))
+      Ok(bitgroup_unpack(take_bytes(bytes, data_length), 6, alphabet))
     Error(error) -> Error(error)
   }
 }
@@ -2520,34 +2652,15 @@ fn bitgroup_first_pad(bytes: BitArray, offset: Int) -> Int {
 
 // Every byte from `from` on must be "="; a data character after padding
 // is reported at the "=" just before it.
-fn bitgroup_only_padding_after(
+fn bitgroup_check_padding(
   bytes: BitArray,
   from: Int,
-  next: fn() -> Result(BitArray, CodecError),
-) -> Result(BitArray, CodecError) {
-  case bit_array.slice(bytes, from, bit_array.byte_size(bytes) - from) {
-    Ok(tail) ->
-      case bitgroup_first_non_pad(tail, from) {
-        Ok(Nil) -> next()
-        Error(offset) -> Error(InvalidCharacter("=", offset - 1))
-      }
-    Error(Nil) -> next()
-  }
-}
-
-fn bitgroup_first_non_pad(bytes: BitArray, offset: Int) -> Result(Nil, Int) {
+) -> Result(Nil, CodecError) {
   case bytes {
-    <<byte, rest:bytes>> if byte == bitgroup_pad ->
-      bitgroup_first_non_pad(rest, offset + 1)
-    <<_, _:bytes>> -> Error(offset)
+    <<_:bytes-size(from), byte, _:bytes>> if byte == bitgroup_pad ->
+      bitgroup_check_padding(bytes, from + 1)
+    <<_:bytes-size(from), _, _:bytes>> -> Error(InvalidCharacter("=", from - 1))
     _ -> Ok(Nil)
-  }
-}
-
-fn bitgroup_take(bytes: BitArray, count: Int) -> BitArray {
-  case bit_array.slice(bytes, 0, count) {
-    Ok(head) -> head
-    Error(Nil) -> bytes
   }
 }
 
@@ -2638,13 +2751,10 @@ fn intid_int_to_bytes_be(value: Int) -> Result(BitArray, CodecError) {
   }
 }
 
-fn intid_accumulate_bytes(num: Int, acc: List(BitArray)) -> BitArray {
-  case num {
+fn intid_accumulate_bytes(value: Int, acc: List(BitArray)) -> BitArray {
+  case value {
     0 -> bit_array.concat(acc)
-    _ -> {
-      let byte = num % 256
-      intid_accumulate_bytes(num / 256, [<<byte>>, ..acc])
-    }
+    _ -> intid_accumulate_bytes(value / 256, [<<{ value % 256 }>>, ..acc])
   }
 }
 
@@ -2708,6 +2818,14 @@ fn intid_canonical_payload(bytes: BitArray) -> Result(Int, CodecError) {
   }
 }
 
+// The first `count` bytes, or all of them when there are fewer.
+fn take_bytes(bytes: BitArray, count: Int) -> BitArray {
+  case bit_array.slice(bytes, 0, count) {
+    Ok(head) -> head
+    Error(Nil) -> bytes
+  }
+}
+
 // Join chunks collected most recent first.
 fn concat_reversed(chunks: List(BitArray)) -> BitArray {
   bit_array.concat(list.reverse(chunks))
@@ -2721,18 +2839,10 @@ fn check_version(version: Int) -> Result(Nil, CodecError) {
   Ok(Nil)
 }
 
-// Transformed input retains its byte origin; only errors scan graphemes.
-type DecodeSource {
-  DecodeSource(original: String, byte_offset: Int)
-}
-
-fn source_invalid_character(source: DecodeSource, offset: Int) -> CodecError {
+// The error for the character of `original` that holds byte `offset`.
+fn source_invalid_character(original: String, offset: Int) -> CodecError {
   let #(character, position) =
-    source_character_at(
-      string.to_graphemes(source.original),
-      source.byte_offset + offset,
-      0,
-    )
+    source_character_at(string.to_graphemes(original), offset, 0)
   InvalidCharacter(character, position)
 }
 
@@ -2755,161 +2865,6 @@ fn source_character_at(
 
 fn source_position(original: String, byte_offset: Int) -> Int {
   source_character_at(string.to_graphemes(original), byte_offset, 0).1
-}
-
-// Unicode Pattern_White_Space, pinned rather than delegated to target trim.
-fn adobe_trim_span(
-  points: List(UtfCodepoint),
-  offset: Int,
-  first: Int,
-  end: Int,
-) -> #(Int, Int) {
-  case points {
-    [point, ..rest] -> {
-      let code = string.utf_codepoint_to_int(point)
-      let next = offset + bit_array.byte_size(<<point:utf8_codepoint>>)
-      let whitespace =
-        code >= 9
-        && code <= 13
-        || code == 32
-        || code == 133
-        || code == 8206
-        || code == 8207
-        || code == 8232
-        || code == 8233
-      let start = case first < 0 {
-        True -> offset
-        False -> first
-      }
-      case whitespace {
-        True -> adobe_trim_span(rest, next, first, end)
-        False -> adobe_trim_span(rest, next, start, next)
-      }
-    }
-    _ ->
-      case first < 0 {
-        True -> #(offset, offset)
-        False -> #(first, end)
-      }
-  }
-}
-
-type DqSymbol {
-  DqDigit(Int)
-  DqPad
-}
-
-fn base64_dq_parse(
-  chars: List(String),
-  position: Int,
-  acc: List(DqSymbol),
-) -> Result(List(DqSymbol), CodecError) {
-  case chars {
-    [] -> Ok(list.reverse(acc))
-    [character, ..rest] if character == base64_dq_dq_pad ->
-      base64_dq_parse(rest, position + 1, [DqPad, ..acc])
-    [character, ..rest] ->
-      case base64_dq_dq_value_of(character) {
-        Ok(value) ->
-          base64_dq_parse(rest, position + 1, [DqDigit(value), ..acc])
-        Error(Nil) -> Error(InvalidCharacter(character, position))
-      }
-  }
-}
-
-fn base64_dq_decode_symbols(
-  symbols: List(DqSymbol),
-  acc: List(BitArray),
-  position: Int,
-  length: Int,
-) -> Result(BitArray, CodecError) {
-  case symbols {
-    [] -> Ok(concat_reversed(acc))
-    // The old layout check precedes misplaced padding in this group.
-    [_, _, _, DqPad, _, ..] -> Error(InvalidLength(length))
-    [DqDigit(a), DqDigit(b), DqPad, DqPad] ->
-      Ok(concat_reversed([<<{ a * 4 + b / 16 }>>, ..acc]))
-    [DqDigit(a), DqDigit(b), DqDigit(c), DqPad] ->
-      Ok(
-        concat_reversed([
-          <<{ a * 4 + b / 16 }, { { b % 16 } * 16 + c / 4 }>>,
-          ..acc
-        ]),
-      )
-    [DqDigit(a), DqDigit(b), DqDigit(c), DqDigit(d), ..rest] ->
-      base64_dq_decode_symbols(
-        rest,
-        [
-          <<
-            { a * 4 + b / 16 },
-            { { b % 16 } * 16 + c / 4 },
-            { { c % 4 } * 64 + d },
-          >>,
-          ..acc
-        ],
-        position + 4,
-        length,
-      )
-    [DqPad, ..] -> Error(InvalidCharacter(base64_dq_dq_pad, position))
-    [_, DqPad, ..] -> Error(InvalidCharacter(base64_dq_dq_pad, position + 1))
-    [_, _, DqPad, ..] -> Error(InvalidCharacter(base64_dq_dq_pad, position + 2))
-    _ -> Error(InvalidLength(length))
-  }
-}
-
-// The callers supply codepoint boundaries from the original String scan or
-// validated two-byte ASCII delimiters. These assertions protect private
-// invariants, not caller validation; malformed codec input returns CodecError.
-fn source_slice(bytes: BitArray, start: Int, length: Int) -> String {
-  // nolint: assert_ok_pattern
-  let assert Ok(slice) = bit_array.slice(bytes, start, length)
-    as "source span must remain inside the original UTF-8 input"
-  source_text(slice)
-}
-
-fn source_text(bytes: BitArray) -> String {
-  // nolint: assert_ok_pattern
-  let assert Ok(text) = bit_array.to_string(bytes)
-    as "source bytes must be an original String span on UTF-8 boundaries"
-  text
-}
-
-// How many bits the next pair of symbols holds.
-fn base91_group_bits(value: Int) -> Int {
-  case int.bitwise_and(value, 8191) {
-    low if low > 88 -> 13
-    _ -> 14
-  }
-}
-
-fn base91_finish_pending(
-  pending: Int,
-  queue: Int,
-  queued: Int,
-  acc: List(BitArray),
-) -> List(BitArray) {
-  use <- bool.guard(when: pending == -1, return: acc)
-  let last = int.bitwise_or(queue, int.bitwise_shift_left(pending, queued))
-  [<<{ int.bitwise_and(last, 255) }>>, ..acc]
-}
-
-fn bech32_check_hrp_character(
-  character: String,
-  position: Int,
-) -> Result(Nil, CodecError) {
-  case string.to_utf_codepoints(character) {
-    [codepoint] -> {
-      let code = string.utf_codepoint_to_int(codepoint)
-      use <- bool.guard(
-        when: code < 33 || code > 126,
-        return: Error(InvalidHrp(
-          "character out of range at " <> int.to_string(position),
-        )),
-      )
-      Ok(Nil)
-    }
-    _ -> Error(InvalidHrp("invalid character"))
-  }
 }
 
 // Only malformed, unaligned input takes this tail-recursive counting path.
