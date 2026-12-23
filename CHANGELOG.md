@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-23
+
 ### Fixed
 
 - On JavaScript, `decode_int` and `decode_int_base58check` return `Error(NonCanonical)` for thousands of leading zero digits instead of throwing `RangeError: Maximum call stack size exceeded`. Erlang already returned the error.
