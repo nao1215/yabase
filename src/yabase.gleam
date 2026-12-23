@@ -2769,8 +2769,11 @@ fn intid_bytes_to_int_loop(
   case data {
     <<byte, rest:bytes>> -> {
       let value = acc * 256 + byte
-      use Nil <- result.try(intid_check_target_range(value))
-      intid_bytes_to_int_loop(rest, value)
+      // A `use` here would keep JavaScript from compiling this to a loop.
+      case intid_check_target_range(value) {
+        Ok(Nil) -> intid_bytes_to_int_loop(rest, value)
+        Error(error) -> Error(error)
+      }
     }
     _ -> Ok(acc)
   }

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `yabase/core/encoding` and `yabase/core/error` are back as deprecated wrappers around the `yabase` module, with the public API they had in 0.25.0. Packages that allow yabase below 1.0.0 could not compile against 0.26.0 and 0.27.0 without them. Results follow the corrections made since 0.25.0, so an encoder that panicked on a partial byte returns `InvalidLength(bit_size)`.
+
+### Fixed
+
+- On JavaScript, `decode_int` and `decode_int_base58check` return `Error(NonCanonical)` for thousands of leading zero digits instead of throwing `RangeError: Maximum call stack size exceeded`. Erlang already returned the error.
+
 ## [0.27.0] - 2026-11-23
 
 ### Changed
