@@ -62,5 +62,3 @@ unwrap_used = "error"
 "test/**/*.gleam" = ["assert_ok_pattern", "unused_exports", "missing_type_annotation"]
 "src/yabase.gleam" = ["label_possible"]
 "src/yabase/internal/*.gleam" = ["label_possible"]
-# Deprecated wrappers that keep the unlabelled API of yabase 0.25.
-"src/yabase/core/*.gleam" = ["label_possible", "unused_exports"]
